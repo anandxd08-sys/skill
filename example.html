@@ -1,0 +1,611 @@
+<!-- Example for the zack-d-films skill: our own clip, built for a local frame-by-frame renderer (three.js and fonts load from local paths; use the CDN and system fonts instead). -->
+<!doctype html>
+<html><head><meta charset="utf-8">
+<title>knuckles</title>
+<link rel="stylesheet" href="../fonts/fonts.css">
+<style>
+html,body{margin:0;width:1080px;height:1920px;overflow:hidden;background:#9fbfd0}
+canvas{position:absolute;left:0;top:0;width:1080px;height:1920px}
+#fx{pointer-events:none}
+#cap{position:absolute;left:0;top:1470px;width:1080px;height:0;}
+#cap span{position:absolute;left:0;width:1080px;top:-50px;line-height:100px;text-align:center;
+  font:800 66px Poppins;color:#fff;letter-spacing:-0.5px;white-space:nowrap;
+  text-shadow:0 4px 12px rgba(0,0,0,.55),0 0 2px rgba(0,0,0,.35);
+  -webkit-text-stroke:2px rgba(20,20,20,.22);paint-order:stroke fill}
+</style>
+<script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js","three/addons/":"../node_modules/three/examples/jsm/"}}</script>
+</head><body>
+<canvas id="fx" width="1080" height="1920"></canvas>
+<div id="cap"><span id="capt"></span></div>
+<script type="module">
+// /zack-d-films: "What happens when you crack your knuckles?"  (round 2: the ref's structure)
+// Shot 1 (0-1.2): medium shot, the man pushes his interlaced hands out, CRACK at 0.85, brings them up to his chin.
+// Hard cut at 1.2 -> Shot 2: close-up of his face over his hands; the hands go x-ray in place, gas bubbles in the knuckle
+// joints pop one after another with red concentric rings; eyes wide. Then x-ray fades, he unlaces, flexes, grins.
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+const W = 1080, H = 1920;
+window.DURATION = 6.0;
+const Q = new URLSearchParams(location.search);
+
+// ---------- helpers ----------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+const sstep = (a, b, x) => { const k = clamp((x - a) / (b - a)); return k * k * (3 - 2 * k); };
+const easeIO = (k) => (k = clamp(k), k < .5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
+const easeOut = (k) => 1 - Math.pow(1 - clamp(k), 3);
+const easeIn = (k) => Math.pow(clamp(k), 2.2);
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const v3 = (...a) => new THREE.Vector3(...a);
+
+// ---------- renderer / scene ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(W, H, false);
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+{ // sky gradient (screen space)
+  const c = document.createElement('canvas'); c.width = 8; c.height = 512;
+  const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 512);
+  gr.addColorStop(0, '#4f8199'); gr.addColorStop(0.17, '#6c9cb5'); gr.addColorStop(0.34, '#a3c1cf');
+  gr.addColorStop(0.5, '#b9cfda'); gr.addColorStop(1, '#c4d6df');
+  g.fillStyle = gr; g.fillRect(0, 0, 8, 512);
+  const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace;
+  scene.background = tx;
+}
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.5;
+
+const camera = new THREE.PerspectiveCamera(30, W / H, 0.1, 200);
+
+const key = new THREE.DirectionalLight(0xfff7ef, 2.6);
+key.position.set(-7, 8.5, 6.5); key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0004; key.shadow.normalBias = 0.03;
+Object.assign(key.shadow.camera, { left: -6, right: 6, top: 9, bottom: -3, near: 1, far: 30 });
+scene.add(key);
+const fill = new THREE.DirectionalLight(0xd8e8ff, 0.38); fill.position.set(7, 3, 6); scene.add(fill);
+const rim = new THREE.DirectionalLight(0xffffff, 0.9); rim.position.set(2, 7, -8); scene.add(rim);
+scene.add(new THREE.HemisphereLight(0xd2e6f4, 0x8f7a6a, 0.4));
+
+// ---------- materials ----------
+function speckleTex(base, dot, n, seed, rep = [4, 3]) {
+  const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d');
+  g.fillStyle = base; g.fillRect(0, 0, 512, 512);
+  const r = mulberry32(seed);
+  for (let i = 0; i < n; i++) { g.fillStyle = dot; g.globalAlpha = 0.1 + r() * 0.22; const s = 1 + r() * 1.1; g.fillRect(r() * 512, r() * 512, s, s * 1.4); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...rep);
+  t.anisotropy = 8; return t;
+}
+const mSkin = new THREE.MeshStandardMaterial({ color: 0xdcb094, roughness: 0.44 });
+const mSkinNose = new THREE.MeshStandardMaterial({ color: 0xe3b598, roughness: 0.36 });
+const mCheek = new THREE.MeshStandardMaterial({ color: 0xebc1a4, roughness: 0.4 });
+const mLid = new THREE.MeshStandardMaterial({ color: 0xcfa185, roughness: 0.46 });
+const mStub = new THREE.MeshStandardMaterial({ map: speckleTex('#e9c3a6', '#5e4234', 16000, 7), roughness: 0.5 });
+const mHair = new THREE.MeshStandardMaterial({ color: 0x3a2619, roughness: 0.55 });
+const mBrow = new THREE.MeshStandardMaterial({ color: 0x2b1b12, roughness: 0.6 });
+const mStache = new THREE.MeshStandardMaterial({ color: 0x5a3f30, roughness: 0.7 });
+const mEye = new THREE.MeshStandardMaterial({ color: 0xf6f3ef, roughness: 0.16 });
+const mIris = new THREE.MeshStandardMaterial({ color: 0x3e2618, roughness: 0.3 });
+const mPupil = new THREE.MeshStandardMaterial({ color: 0x0c0806, roughness: 0.2 });
+const mGlint = new THREE.MeshBasicMaterial({ color: 0xffffff });
+const mLip = new THREE.MeshStandardMaterial({ color: 0xc97a74, roughness: 0.36 });
+const mMouth = new THREE.MeshStandardMaterial({ color: 0x2a0f10, roughness: 0.7 });
+const mTongue = new THREE.MeshStandardMaterial({ color: 0xb4545a, roughness: 0.5 });
+const mTeeth = new THREE.MeshStandardMaterial({ color: 0xfbf6ee, roughness: 0.25 });
+const mShirt = new THREE.MeshStandardMaterial({ color: 0x1b8e8a, roughness: 0.62 });
+const mShirtDk = new THREE.MeshStandardMaterial({ color: 0x167c79, roughness: 0.6 });
+const mPants = new THREE.MeshStandardMaterial({ color: 0x2b3446, roughness: 0.7 });
+const mHand = new THREE.MeshStandardMaterial({ color: 0xdfb498, roughness: 0.42 });
+const mArm = new THREE.MeshStandardMaterial({ color: 0xdfb498, roughness: 0.42 });
+const mNail = new THREE.MeshStandardMaterial({ color: 0xf0cdb8, roughness: 0.25 });
+
+// ---------- x-ray shader family (v1's look: dark teal fill, cyan fresnel rim, red concentric rings) ----------
+const NIMP = 4;
+const mkU = (scale) => ({ uXr: { value: 0 }, uImp: { value: Array.from({ length: NIMP }, () => new THREE.Vector3()) }, uRT: { value: new Array(NIMP).fill(-1) }, uW: { value: new Array(NIMP).fill(1) }, uTime: { value: 0 }, uAmp: { value: 1 }, uScale: { value: scale } });
+const shellVS = `varying vec3 vW; varying vec3 vN; varying vec3 vV;
+void main(){ vec4 w = modelMatrix*vec4(position,1.); vW = w.xyz; vec4 mv = modelViewMatrix*vec4(position,1.); vN = normalize(normalMatrix*normal); vV = -mv.xyz; gl_Position = projectionMatrix*mv; }`;
+const ringsGLSL = `uniform vec3 uImp[4]; uniform float uRT[4]; uniform float uW[4]; uniform float uTime; uniform float uAmp; uniform float uScale;
+float ring1(vec3 p, vec3 imp, float uRT){
+  if(uRT < 0.) return 0.;
+  vec2 d = (p.xy - imp.xy)*uScale; float r = length(d) + 1e-4; float a = atan(d.y, d.x + 1e-5);
+  float rw = r + (0.035*sin(a*3.0 + r*1.6 + 0.7) + 0.02*sin(a*7.0 - r*2.0 + 2.1) + 0.012*sin(a*11.0 + r*3.0))*min(r,1.0);
+  float front = 0.25 + uRT*8.0;
+  float ph = rw*3.9 - uRT*6.0;
+  float f = fract(ph);
+  float line = smoothstep(0.34, 0.5, f) * (1.0 - smoothstep(0.5, 0.66, f));
+  float mask = 1.0 - smoothstep(front - 0.5, front, r);
+  float fade = 1.0 - smoothstep(1.0, 2.0, uRT);
+  float core = exp(-r*r*14.0) * (1.0 - smoothstep(0.0, 0.35, uRT));
+  float lead = exp(-pow((r - front + 0.25)*3.0, 2.0)) * (1.0 - smoothstep(0.3, 1.2, uRT));
+  return (line * mask * (0.45 + 0.55*exp(-r*0.3)) * (1.0 + 0.8*lead) + core*0.8) * fade;
+}
+float rings(vec3 p){ float s = 0.; for(int i = 0; i < 4; i++) s = max(s, uW[i] * ring1(p, uImp[i], uRT[i])); return uAmp * s; }`;
+const fillMat = (U, side = THREE.FrontSide) => new THREE.ShaderMaterial({
+  uniforms: U, vertexShader: shellVS, transparent: true, depthWrite: false, side,
+  fragmentShader: `uniform float uXr; ${ringsGLSL} varying vec3 vW; varying vec3 vN; varying vec3 vV;
+  void main(){ float fr = clamp(1.0 - abs(dot(normalize(vN), normalize(vV))), 0.0, 1.0);
+    vec3 c = mix(vec3(0.006,0.045,0.06), vec3(0.03,0.2,0.24), fr);
+    float rg = rings(vW);
+    c = mix(c, vec3(0.16,0.0,0.02), clamp(rg,0.,1.)*0.7);
+    gl_FragColor = vec4(c, uXr*(0.86 + 0.12*fr)); }`
+});
+const rimMat = (U) => new THREE.ShaderMaterial({
+  uniforms: U, vertexShader: shellVS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  fragmentShader: `uniform float uXr; ${ringsGLSL} varying vec3 vW; varying vec3 vN; varying vec3 vV;
+  void main(){ float fr = clamp(1.0 - abs(dot(normalize(vN), normalize(vV))), 0.0, 1.0);
+    vec3 c = vec3(0.35,0.95,1.0) * pow(fr, 2.2) * 0.9;
+    c += vec3(0.18,0.55,0.6) * 0.06 * (0.5 + 0.5*sin(vW.y*28.0*uScale + uTime*3.0)) * (1.0-fr);
+    gl_FragColor = vec4(c*uXr, 1.0); }`
+});
+const ringMat = (U) => new THREE.ShaderMaterial({
+  uniforms: U, vertexShader: shellVS, transparent: true, depthWrite: false,
+  fragmentShader: `uniform float uXr; ${ringsGLSL} varying vec3 vW; varying vec3 vN; varying vec3 vV;
+  void main(){ float rg = rings(vW); float a = clamp(rg, 0.0, 1.0) * uXr;
+    vec3 c = mix(vec3(1.6,0.12,0.2), vec3(2.2,1.2,1.2), clamp(rg - 1.0, 0.0, 1.0));
+    gl_FragColor = vec4(c, a); }`
+});
+
+// ---------- generic mesh helper ----------
+const SPH = new THREE.SphereGeometry(1, 96, 64);
+const shadowAll = (o) => o.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
+function mesh(geo, mat, p = [0, 0, 0], s = [1, 1, 1], r = [0, 0, 0], parent) {
+  const m = new THREE.Mesh(geo, mat); m.position.set(...p); m.scale.set(...s); m.rotation.set(...r);
+  if (parent) parent.add(m); return m;
+}
+// clay pillow: sphere pushed toward a rounded rectangle in x/y
+function pillow(w, h, d, p) {
+  const g = new THREE.SphereGeometry(1, 72, 54); const a = g.attributes.position;
+  for (let i = 0; i < a.count; i++) { const x = a.getX(i), y = a.getY(i), z = a.getZ(i);
+    a.setXYZ(i, Math.sign(x) * Math.pow(Math.abs(x), p) * w / 2, Math.sign(y) * Math.pow(Math.abs(y), p) * h / 2, z * d / 2); }
+  g.computeVertexNormals(); return g;
+}
+// capsule lying along +x from x=0 to x=len
+function xCapsule(rad, len) { const g = new THREE.CapsuleGeometry(rad, Math.max(0.001, len - 2 * rad), 10, 28); g.rotateZ(-Math.PI / 2); g.translate(len / 2, 0, 0); return g; }
+
+// =====================================================================================
+// SCENE A: the man
+// =====================================================================================
+const A = new THREE.Group(); scene.add(A);
+const UA = mkU(1.05);
+const mFillA = fillMat(UA), mRimA = rimMat(UA), mRingA = ringMat(UA);
+const xrayA = []; // overlays + bones (visible only while x-ray)
+const mBoneA = new THREE.MeshStandardMaterial({ color: 0xf6e3c2, roughness: 0.4, emissive: 0x8a5a2a, emissiveIntensity: 0.35, transparent: true, opacity: 0 });
+function xpart(geo, mat, p, s, r, parent, ringLayer = true) {
+  const solid = mesh(geo, mat, p, s, r, parent);
+  const f = mesh(geo, mFillA, p, s, r, parent); f.renderOrder = 1;
+  const k = mesh(geo, mRimA, p, s, r, parent); k.renderOrder = 5;
+  xrayA.push(f, k);
+  if (ringLayer) { const g = mesh(geo, mRingA, p, s, r, parent); g.renderOrder = 6; xrayA.push(g); }
+  return solid;
+}
+function bone(geo, p, s, r, parent) { const b = mesh(geo, mBoneA, p, s, r, parent); b.renderOrder = 2; xrayA.push(b); return b; }
+function boneRod(len, rad, p, r, parent) {
+  const g = new THREE.Group(); g.position.set(...p); g.rotation.set(...r); parent.add(g);
+  bone(xCapsule(rad, len), [0, 0, 0], [1, 1, 1], [0, 0, 0], g);
+  for (const x of [rad * 0.9, len - rad * 0.9]) bone(SPH, [x, 0, 0], [rad * 1.45, rad * 1.45, rad * 1.3], [0, 0, 0], g);
+  return g;
+}
+
+const man = new THREE.Group(); A.add(man);
+
+// ---- head ----
+const headPivot = new THREE.Group(); headPivot.position.set(0, 5.15, -0.1); man.add(headPivot);
+const head = new THREE.Group(); head.position.set(0, 1.15, 0.1); headPivot.add(head);
+mesh(SPH, mSkin, [0, 0.1, 0], [0.82, 1.14, 0.9], [0, 0, 0], head);            // cranium (long egg)
+mesh(SPH, mSkin, [0, -0.42, 0.04], [0.76, 0.62, 0.8], [0, 0, 0], head);       // broad jaw mass
+// hair: cap + swept quiff + side tufts
+mesh(new THREE.SphereGeometry(1, 96, 48, 0, Math.PI * 2, 0, 1.22), mHair, [0, 0.16, -0.05], [0.88, 1.08, 0.97], [-0.5, 0, 0], head);
+mesh(SPH, mHair, [0.06, 1.0, 0.16], [0.84, 0.36, 0.82], [-0.3, 0, -0.07], head);
+mesh(SPH, mHair, [-0.34, 0.9, 0.42], [0.42, 0.24, 0.36], [-0.5, 0, 0.35], head);
+for (const sx of [-1, 1]) mesh(new THREE.CapsuleGeometry(0.075, 0.3, 8, 24), mHair, [sx * 0.78, 0.33, 0.2], [1, 1, 0.7], [0.12, 0, sx * 0.1], head);
+// ears
+for (const sx of [-1, 1]) {
+  mesh(SPH, mSkin, [sx * 0.82, 0.02, -0.05], [0.15, 0.27, 0.19], [0, sx * 0.3, 0], head);
+  mesh(SPH, mLid, [sx * 0.86, 0.02, 0.0], [0.07, 0.16, 0.08], [0, sx * 0.3, 0], head);
+}
+// eyes: white ball, big iris disc, heavy upper lid (darker skin, hard edge), small lower lid
+const eyes = [], lids = [], loLids = [], irisG = [], irisDisc = [];
+for (const sx of [-1, 1]) {
+  const eg = new THREE.Group(); eg.position.set(sx * 0.29, 0.2, 0.74); eg.rotation.y = sx * 0.22; head.add(eg);
+  mesh(SPH, mEye, [0, 0, 0], [0.155, 0.15, 0.15], [0, 0, 0], eg);
+  const ig = new THREE.Group(); eg.add(ig);
+  const disc = new THREE.Group(); disc.position.z = 0.149; ig.add(disc);
+  mesh(new THREE.CircleGeometry(0.074, 48), mIris, [0, 0, 0], [1, 1, 1], [0, 0, 0], disc);
+  mesh(new THREE.CircleGeometry(0.038, 40), mPupil, [0, 0, 0.0015], [1, 1, 1], [0, 0, 0], disc);
+  mesh(new THREE.CircleGeometry(0.017, 20), mGlint, [-0.024, 0.026, 0.003], [1, 1, 1], [0, 0, 0], disc);
+  const lg = new THREE.Group(); eg.add(lg);
+  mesh(new THREE.SphereGeometry(0.166, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2), mLid, [0, 0, 0], [1.02, 1, 1], [0, 0, 0], lg);
+  mesh(new THREE.TorusGeometry(0.163, 0.018, 10, 48, Math.PI), mLid, [0, 0, 0], [1.02, 1, 1], [0, 0, 0], lg).rotation.x = Math.PI / 2;
+  const ll = new THREE.Group(); eg.add(ll);
+  mesh(new THREE.SphereGeometry(0.162, 48, 24, 0, Math.PI * 2, Math.PI * 0.62, Math.PI * 0.38), mSkin, [0, 0, 0], [1.02, 1, 1], [0, 0, 0], ll);
+  eyes.push(eg); lids.push(lg); loLids.push(ll); irisG.push(ig); irisDisc.push(disc);
+}
+// brows: thick, angled capsules
+const brows = [];
+for (const sx of [-1, 1]) brows.push(mesh(new THREE.CapsuleGeometry(0.058, 0.3, 8, 24), mBrow, [sx * 0.3, 0.46, 0.8], [1, 1, 0.7], [0, 0, Math.PI / 2], head));
+// nose: long capsule bridge, big ball tip, wings
+mesh(new THREE.CapsuleGeometry(0.1, 0.5, 12, 32), mSkinNose, [0, 0.03, 0.9], [1, 1, 0.95], [-0.32, 0, 0], head);
+mesh(SPH, mSkinNose, [0, -0.25, 1.04], [0.16, 0.15, 0.15], [0, 0, 0], head);
+for (const sx of [-1, 1]) mesh(SPH, mSkinNose, [sx * 0.12, -0.29, 0.965], [0.062, 0.056, 0.06], [0, 0, 0], head);
+// cheeks: two big spheres, lighter, hard seams against the face; muzzle band with stubble
+const cheeks = [];
+// one wide stubbled band from cheek to cheek (the ref's look: a separate shape with a hard seam), small cheek bumps on top
+const BAND = { c: [0, -0.4, 0.36], r: [0.74, 0.46, 0.62] };
+mesh(SPH, mStub, BAND.c, BAND.r, [0, 0, 0], head);
+const bandZ = (x, y) => BAND.c[2] + BAND.r[2] * Math.sqrt(Math.max(0, 1 - (x / BAND.r[0]) ** 2 - ((y - BAND.c[1]) / BAND.r[1]) ** 2));
+for (const sx of [-1, 1]) cheeks.push(mesh(SPH, mCheek, [sx * 0.37, -0.19, 0.66], [0.19, 0.16, 0.19], [0, 0, 0], head));
+// moustache bar
+const stache = new THREE.Group(); head.add(stache);
+{
+  const pts = []; for (let i = 0; i <= 24; i++) { const x = lerp(-0.29, 0.29, i / 24), y = -0.445 - 0.075 * (x / 0.29) ** 2; pts.push(v3(x, y, bandZ(x, y) + 0.03)); }
+  const cv = new THREE.CatmullRomCurve3(pts);
+  const tg = new THREE.TubeGeometry(cv, 48, 0.058, 16);
+  { const a = tg.attributes.position; // taper the ends
+    for (let i = 0; i < a.count; i++) { const u = Math.floor(i / 17) / 48; const k = 0.55 + 0.45 * Math.sin(Math.PI * clamp(u * 1.0)) ** 0.5; const c = cv.getPointAt(u);
+      a.setXYZ(i, c.x + (a.getX(i) - c.x) * k, c.y + (a.getY(i) - c.y) * k * 0.9, c.z + (a.getZ(i) - c.z) * k * 0.6); } tg.computeVertexNormals(); }
+  mesh(tg, mStache, [0, 0, 0], [1, 1, 1], [0, 0, 0], stache);
+  for (const e of [pts[0], pts[24]]) mesh(SPH, mStache, [e.x, e.y, e.z], [0.032, 0.03, 0.022], [0, 0, 0], stache);
+}
+// lips: flat discs; mouth: dark oval that scales open (with a tongue)
+const lipGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.028, 48);
+const upLip = mesh(lipGeo, mLip, [0, -0.54, 0.955], [1.15, 1, 0.5], [0.12, 0, 0], head);
+const mouth = mesh(SPH, mMouth, [0, -0.59, 0.94], [0.15, 0.02, 0.08], [0, 0, 0], head);
+const tongue = mesh(SPH, mTongue, [0, -0.64, 0.925], [0.08, 0.025, 0.05], [0, 0, 0], head);
+// grin: D-shaped dark mouth with teeth
+const bendX = (geo, k) => { const p = geo.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i); p.setZ(i, p.getZ(i) - k * x * x); } geo.computeVertexNormals(); return geo; };
+const grin = new THREE.Group(); grin.position.set(0, -0.565, 0.95); grin.scale.set(1.12, 1, 1); head.add(grin);
+{
+  const s = new THREE.Shape(); s.moveTo(-0.24, 0.04); s.quadraticCurveTo(0, -0.02, 0.24, 0.04); s.quadraticCurveTo(0.18, -0.2, 0, -0.2); s.quadraticCurveTo(-0.18, -0.2, -0.24, 0.04);
+  const g = bendX(new THREE.ExtrudeGeometry(s, { depth: 0.02, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.012, bevelSegments: 4, curveSegments: 24 }), 1.5);
+  mesh(g, mMouth, [0, 0, -0.02], [1, 1, 1], [0, 0, 0], grin);
+  const t = new THREE.Shape(); t.moveTo(-0.205, 0.028); t.quadraticCurveTo(0, -0.03, 0.205, 0.028); t.lineTo(0.175, -0.03); t.quadraticCurveTo(0, -0.085, -0.175, -0.03); t.lineTo(-0.205, 0.028);
+  const tg = bendX(new THREE.ExtrudeGeometry(t, { depth: 0.01, bevelEnabled: false, curveSegments: 24 }), 1.5);
+  mesh(tg, mTeeth, [0, 0, 0.022], [1, 1, 1], [0, 0, 0], grin);
+  mesh(SPH, mTongue, [0, -0.16, 0.0], [0.09, 0.035, 0.025], [0, 0, 0], grin);
+}
+// jaw: chin ball + lip pad + lower lip disc + goatee patch
+const jaw = new THREE.Group(); head.add(jaw);
+mesh(SPH, mStub, [0, -0.93, 0.52], [0.36, 0.3, 0.37], [0, 0, 0], jaw);
+mesh(SPH, mStub, [0, -0.7, 0.66], [0.3, 0.15, 0.28], [0, 0, 0], jaw);
+const loLip = mesh(lipGeo, mLip, [0, -0.635, 0.945], [1.05, 1, 0.5], [-0.12, 0, 0], jaw);
+mesh(SPH, mStache, [0, -0.81, 0.865], [0.1, 0.055, 0.04], [0.35, 0, 0], jaw);
+
+// ---- neck ----
+mesh(new THREE.CylinderGeometry(0.4, 0.46, 1.8, 48, 1, true), mSkin, [0, 5.1, -0.12], [1, 1, 1], [0, 0, 0], man);
+mesh(SPH, mSkin, [0, 4.95, 0.2], [0.1, 0.14, 0.1], [0, 0, 0], man);
+
+// ---- torso (v1 lathe) ----
+const torsoProfile = [[0.0, 4.55], [0.55, 4.52], [1.2, 4.42], [1.75, 4.18], [2.06, 3.78], [2.1, 3.3], [1.98, 2.6], [1.83, 1.6], [1.76, 0.6], [1.75, 0.05], [0.0, 0.0]].map(([r, y]) => new THREE.Vector2(r, y));
+const torsoGeo = new THREE.LatheGeometry(new THREE.SplineCurve(torsoProfile.slice().reverse()).getPoints(90), 96);
+mesh(torsoGeo, mShirt, [0, 0, -0.1], [1, 1, 0.6], [0, 0, 0], man);
+{ const g = mesh(torsoGeo, mRingA, [0, 0, -0.1], [1.003, 1.0, 0.603], [0, 0, 0], man); g.renderOrder = 6; xrayA.push(g); } // rings spread onto the shirt
+mesh(new THREE.TorusGeometry(0.47, 0.075, 20, 64), mShirtDk, [0, 4.5, -0.12], [1, 1, 0.9], [Math.PI / 2 + 0.12, 0, 0], man);
+mesh(new THREE.CylinderGeometry(1.74, 1.7, 3.4, 64, 1, true), mPants, [0, -1.62, -0.1], [1, 1, 0.6], [0, 0, 0], man);
+
+// ---- arms (2-bone IK each frame) ----
+const UP_LEN = 1.75, FORE_LEN = 1.75;
+const arms = [];
+for (const sx of [-1, 1]) {
+  const up = new THREE.Group(); man.add(up);
+  mesh(new THREE.CapsuleGeometry(0.3, UP_LEN - 0.3, 10, 32), mArm, [0, -UP_LEN / 2, 0], [1, 1, 1], [0, 0, 0], up);
+  mesh(new THREE.CylinderGeometry(0.5, 0.44, 1.0, 48), mShirt, [0, -0.38, 0], [1, 1, 1], [0, 0, 0], up);
+  mesh(new THREE.TorusGeometry(0.45, 0.05, 12, 48), mShirtDk, [0, -0.86, 0], [1, 1, 1], [Math.PI / 2, 0, 0], up);
+  const fo = new THREE.Group(); man.add(fo);
+  mesh(new THREE.CapsuleGeometry(0.24, FORE_LEN - 0.2, 10, 32), mArm, [0, -FORE_LEN / 2, 0], [1, 1, 1], [0, 0, 0], fo);
+  mesh(SPH, mArm, [0, -0.02, 0], [0.29, 0.29, 0.29], [0, 0, 0], fo); // elbow
+  arms.push({ sx, up, fo, S: v3(sx * 1.72, 3.9, -0.1) });
+}
+const _q = new THREE.Quaternion(), _d = new THREE.Vector3();
+function aimSeg(g, a, b) { g.position.copy(a); _d.copy(b).sub(a).normalize(); _q.setFromUnitVectors(v3(0, -1, 0), _d); g.quaternion.copy(_q); }
+function ik(S, Wp, a, b, pole) {
+  const d = Math.min(S.distanceTo(Wp), a + b - 0.02);
+  const dir = Wp.clone().sub(S).normalize();
+  const p = (a * a - b * b + d * d) / (2 * d), h = Math.sqrt(Math.max(a * a - p * p, 0));
+  const q = pole.clone().sub(dir.clone().multiplyScalar(pole.dot(dir))).normalize();
+  return S.clone().add(dir.multiplyScalar(p)).add(q.multiplyScalar(h));
+}
+
+// ---- hands: chunky cartoon hands. palms face camera (+z), fingers along local +x; right hand is a mirrored copy ----
+// interlaced: 8 slots of 0.165; left hand takes even slots, right odd. thumbs at the bottom (palms-out push).
+const FR = 0.086, SLOT = 0.165, HS = 0.86;
+const FING = [ // [local y, proximal len, distal len]  top -> bottom: pinky, ring, middle, index
+  [3 * SLOT, 0.29, 0.29], [SLOT, 0.35, 0.37], [-SLOT, 0.37, 0.39], [-3 * SLOT, 0.34, 0.35]];
+const hands = [];
+for (const side of [-1, 1]) {
+  const outer = new THREE.Group(); man.add(outer);
+  const inner = new THREE.Group(); inner.scale.set((side < 0 ? 1 : -1) * HS, HS, HS); outer.add(inner);   // left on screen = un-mirrored
+  xpart(pillow(0.74, 1.18, 0.32, 0.4), mHand, [0, 0, 0], [1, 1, 1], [0, 0, 0], inner);
+  mesh(SPH, mHand, [-0.06, -0.1, 0.09], [0.3, 0.44, 0.09], [0, 0, 0], inner);               // palm pad
+  for (const [fy] of FING) boneRod(0.5, 0.033, [-0.25, fy * 0.82, 0], [0, 0, fy * 0.2], inner); // metacarpals
+  bone(SPH, [-0.32, 0, 0], [0.08, 0.26, 0.06], [0, 0, 0], inner);                            // carpals
+  xpart(new THREE.CapsuleGeometry(0.25, 0.22, 8, 24), mHand, [-0.42, 0, -0.03], [1, 1, 0.75], [0, 0, Math.PI / 2], inner, false); // wrist
+  const fingers = [];
+  FING.forEach(([fy, lp, ld], i) => {
+    const mcp = new THREE.Group(); mcp.position.set(0.31, fy, 0); inner.add(mcp);
+    xpart(xCapsule(FR, lp + FR), mHand, [-FR, 0, 0], [1, 1, 1], [0, 0, 0], mcp, false);
+    mesh(SPH, mHand, [0.0, 0, -0.01], [FR * 1.12, FR * 1.06, FR * 1.06], [0, 0, 0], mcp); // knuckle
+    boneRod(lp - 0.08, 0.03, [0.045, 0, 0], [0, 0, 0], mcp);
+    const pip = new THREE.Group(); pip.position.set(lp, 0, 0); mcp.add(pip);
+    mesh(SPH, mHand, [0, 0, 0], [FR * 1.07, FR * 1.03, FR * 1.03], [0, 0, 0], pip);      // middle knuckle
+    xpart(xCapsule(FR * 0.93, ld), mHand, [-0.01, 0, 0], [1, 1, 1], [0, 0, 0], pip, false);
+    mesh(SPH, mNail, [ld - 0.09, 0, -0.06], [0.065, 0.058, 0.026], [0, 0, 0], pip);
+    boneRod(ld - 0.1, 0.027, [0.04, 0, 0], [0, 0, 0], pip);
+    fingers.push({ mcp, pip, fy, lp, i, side });
+  });
+  const th = new THREE.Group(); th.position.set(-0.04, -0.52, side < 0 ? 0.07 : 0.17); th.rotation.set(0, 0, -0.5); inner.add(th);
+  xpart(xCapsule(0.1, 0.36), mHand, [-0.06, 0, 0], [1, 1, 1], [0, 0, 0], th, false);
+  const th2 = new THREE.Group(); th2.position.set(0.28, 0, 0); th2.rotation.set(0, 0, 0.3); th.add(th2);
+  xpart(xCapsule(0.094, 0.3), mHand, [-0.02, 0, 0], [1, 1, 1], [0, 0, 0], th2, false);
+  mesh(SPH, mNail, [0.21, 0, -0.07], [0.07, 0.06, 0.026], [0, 0, 0], th2);
+  boneRod(0.42, 0.033, [-0.02, 0, 0], [0, 0, 0], th);
+  hands.push({ side, outer, inner, fingers, th, th2, wristL: v3(-0.52, 0, -0.03) });
+}
+shadowAll(man);
+for (const o of xrayA) { o.castShadow = false; o.receiveShadow = false; }
+
+// ---- gas bubbles at the knuckle joints + pop FX ----
+const bubbleMat = new THREE.ShaderMaterial({
+  uniforms: { uA: { value: 1 }, uGlow: { value: 0 } }, transparent: true, depthWrite: false, depthTest: false,
+  vertexShader: `varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix*vec4(position,1.); vN = normalize(normalMatrix*normal); vV = -mv.xyz; gl_Position = projectionMatrix*mv; }`,
+  fragmentShader: `uniform float uA; uniform float uGlow; varying vec3 vN; varying vec3 vV;
+  void main(){ vec3 n = normalize(vN); float fr = clamp(1.0 - abs(dot(n, normalize(vV))), 0.0, 1.0);
+    float spec = pow(clamp(dot(n, normalize(vec3(-0.45,0.55,0.7))), 0.0, 1.0), 30.0);
+    vec3 c = mix(vec3(0.75,0.97,1.0), vec3(1.0), fr) * (1.0 + 0.5*uGlow);
+    float a = 0.22 + 0.78*pow(fr, 1.6) + spec + 0.25*uGlow;
+    gl_FragColor = vec4(c * (1.0 + spec*0.6), clamp(a,0.,1.) * uA); }`
+});
+const BUB = new THREE.SphereGeometry(1, 40, 30);
+const glowTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
+  const gr = g.createRadialGradient(128, 128, 0, 128, 128, 128); gr.addColorStop(0, 'rgba(255,240,240,1)'); gr.addColorStop(0.22, 'rgba(255,120,130,.75)'); gr.addColorStop(0.6, 'rgba(255,60,80,.22)'); gr.addColorStop(1, 'rgba(255,40,60,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 256); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+const fxA = new THREE.Group(); A.add(fxA);
+// [hand, finger index, pop time]
+const T_CRACK = 0.85, T_CUT = 1.2;
+const POPS = [[0, 1, 1.36], [1, 2, 1.46], [0, 2, 1.56], [1, 1, 1.66]];
+const pops = POPS.map(([hi, fi, tp], k) => {
+  const r = mulberry32(900 + k);
+  const b = new THREE.Mesh(BUB, bubbleMat.clone()); b.renderOrder = 7; fxA.add(b);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthTest: false, depthWrite: false })); sp.renderOrder = 8; fxA.add(sp);
+  const mic = [];
+  for (let i = 0; i < 6; i++) { const m = new THREE.Mesh(BUB, bubbleMat.clone()); m.renderOrder = 7; fxA.add(m); mic.push({ m, a: i / 6 * Math.PI * 2 + r() * 0.8, sp: 0.16 + r() * 0.14, rad: 0.018 + r() * 0.016, life: 0.3 + r() * 0.4 }); }
+  return { f: hands[hi].fingers[fi], tp, t0: 1.22 + k * 0.03, b, sp, mic };
+});
+
+// =====================================================================================
+// post
+// =====================================================================================
+const composer = new EffectComposer(renderer);
+composer.setPixelRatio(1); composer.setSize(W, H);
+composer.addPass(new RenderPass(scene, camera));
+const gtao = new GTAOPass(scene, camera, W, H);
+gtao.output = GTAOPass.OUTPUT.Default;
+gtao.blendIntensity = 0.85;
+gtao.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.5, thickness: 1.2, scale: 1.0, samples: 16 });
+gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 });
+{
+  const orig = gtao.render.bind(gtao);
+  gtao.render = (...a) => {
+    const hide = [...xrayA, fxA];
+    const v = hide.map((o) => o.visible); hide.forEach((o) => (o.visible = false)); orig(...a); hide.forEach((o, i) => (o.visible = v[i]));
+  };
+}
+composer.addPass(gtao);
+if (Q.has('nogtao')) gtao.enabled = false;
+const bloom = new UnrealBloomPass(new THREE.Vector2(W / 2, H / 2), 0.2, 0.45, 0.9);
+composer.addPass(bloom); if (Q.has('nobloom')) bloom.enabled = false;
+composer.addPass(new OutputPass());
+
+// =====================================================================================
+// timeline
+// =====================================================================================
+const CAPS = [[0.0, 'that crack'], [0.55, 'you hear'], [T_CUT, 'is gas bubbles'], [1.47, 'popping'],
+  [1.95, 'in your joints'], [2.5, 'totally harmless'], [3.15, 'no arthritis'], [3.8, 'just gas'], [4.45, 'crack away'], [5.15, 'no damage']];
+const capEl = document.getElementById('capt');
+function caption(t) { let s = ''; for (const [st, tx] of CAPS) if (t >= st) s = tx; return s; }
+function talk(t) {
+  let i = 0; for (let k = 0; k < CAPS.length; k++) if (t >= CAPS[k][0]) i = k;
+  const st = CAPS[i][0], en = i + 1 < CAPS.length ? CAPS[i + 1][0] : 6.0;
+  const u = t - st, dur = Math.min(en - st, 0.7) * 0.85;
+  if (u > dur) return 0;
+  const syl = Math.max(1, Math.round(CAPS[i][1].length / 4.5));
+  const ph = u / dur * syl; return Math.pow(Math.sin(Math.PI * (ph % 1)), 1.3) * (0.75 + 0.25 * Math.sin(i * 2.3 + Math.floor(ph)));
+}
+
+// ---- hand pose ----
+const HC = v3();
+const CHIN = v3(0, 4.78, 2.1);
+function handPose(t) {
+  const rise = easeOut(t / 0.3);
+  const pull = sstep(0.28, 0.44, t) * (1 - sstep(0.44, 0.82, t));
+  const push = sstep(0.42, 0.83, t);
+  const crackK = t >= T_CRACK ? Math.exp(-(t - T_CRACK) * 14) : 0;
+  const jolt = t >= T_CRACK ? Math.exp(-(t - T_CRACK) * 22) * Math.sin((t - T_CRACK) * 70) : 0;
+  HC.set(0, lerp(2.7, 3.55, rise) + 0.2 * push + 0.03 * Math.sin(t * 2.3), lerp(1.8, 2.0, rise) - 0.25 * pull + 0.8 * push + 0.12 * crackK);
+  HC.y += 0.04 * jolt;
+  // after the crack he brings the clasped hands up to his chin (continues across the cut)
+  const toChin = easeIO((t - 0.93) / 0.3);
+  HC.lerp(CHIN, toChin);
+  HC.z += 0.06 * Math.sin(t * 2.0) * toChin;
+  // knuckle extension: builds while pushing, gives at the crack; pushes again in the close-up (that's what makes the bubbles)
+  let ext = 0.22 + 0.28 * push + 0.16 * (t >= T_CRACK ? 1 - Math.exp(-(t - T_CRACK) * 30) : 0);
+  ext += 0.12 * sstep(1.22, 1.4, t) - 0.22 * sstep(1.75, 2.2, t);
+  const apart = easeIO((t - 2.3) / 0.45);
+  const lift = easeIO((t - 2.65) / 0.6);
+  return { ext, apart, lift, crackK, jolt };
+}
+function poseHands(t) {
+  const P = handPose(t);
+  const wig = sstep(3.15, 3.5, t);
+  for (const h of hands) {
+    const sx = h.side;
+    const slotOff = (sx < 0 ? SLOT / 2 : -SLOT / 2) * HS;
+    const base = v3(sx * 0.56 * HS + sx * 0.72 * P.apart, slotOff * (1 - P.apart), 0).add(HC);
+    base.z -= 0.3 * P.apart;
+    const up = v3(sx * 1.32, 5.3 + 0.05 * Math.sin(t * 2.2 + sx), 1.45 + 0.05 * Math.sin(t * 1.7));
+    h.outer.position.copy(base).lerp(up, P.lift);
+    h.outer.rotation.set(-0.12 * P.lift, sx * 0.2 * P.lift, (sx < 0 ? 1 : -1) * Math.PI / 2 * P.lift + sx * 0.06 * Math.sin(t * 2.4) * wig);
+    h.inner.rotation.set(-0.08 * (1 - P.lift), 0, 0);
+    for (const f of h.fingers) {
+      const mcp0 = P.ext * (1 - P.apart), pip0 = 1.05 * (1 - P.apart);
+      const w = 0.5 + 0.5 * Math.sin(2 * Math.PI * 1.6 * (t - 3.15) - f.i * 0.95 + (sx > 0 ? 1.4 : 0));
+      const flex = wig * (0.12 + 0.95 * Math.pow(w, 1.6));
+      f.mcp.position.y = lerp(f.fy, f.fy * 0.53, P.apart);
+      f.mcp.rotation.set(0, mcp0 - flex * 0.8, (P.apart * (1 - wig)) * 0 );
+      f.pip.rotation.set(0, pip0 - wig * 0.85 * Math.pow(w, 1.6), 0);
+    }
+    h.th.rotation.set(0.25 * wig * Math.sin(t * 6 + sx), 0, -0.5 + 0.15 * P.apart);
+  }
+  man.updateMatrixWorld(true);
+  for (const a of arms) {
+    const h = hands[a.sx < 0 ? 0 : 1];
+    const Wp = h.inner.localToWorld(h.wristL.clone());
+    const pole = v3(a.sx * 0.55, -1.0, -0.35).normalize();
+    const E = ik(a.S, Wp, UP_LEN, FORE_LEN, pole);
+    aimSeg(a.up, a.S, E); aimSeg(a.fo, E, Wp);
+  }
+  return P;
+}
+const jointPos = (f, out) => f.mcp.localToWorld(out.set(-0.03, 0, 0.05));
+
+// ---- camera: two shots, one hard cut ----
+const W_P0 = v3(3.2, 5.1, 18.2), W_T0 = v3(0.0, 4.35, 0.6), W_P1 = v3(2.8, 5.05, 17.0), W_T1 = v3(0.0, 4.4, 0.6);
+const C_P0 = v3(0.35, 6.55, 11.2), C_T0 = v3(0.0, 5.42, 1.0), C_P1 = v3(0.25, 6.5, 10.6), C_T1 = v3(0.0, 5.42, 1.0);
+const M_P = v3(-0.35, 5.6, 11.6), M_T = v3(0.0, 5.25, 0.8), M_P2 = v3(-0.9, 5.8, 11.9), M_T2 = v3(0.0, 5.4, 0.8);
+function camAt(t) {
+  const p = v3(), q = v3();
+  if (t < T_CUT) {
+    const k = lerp(t / T_CUT, easeIO(t / T_CUT), 0.4);
+    p.copy(W_P0).lerp(W_P1, k); q.copy(W_T0).lerp(W_T1, k);
+    if (t >= T_CRACK) { const s = Math.exp(-(t - T_CRACK) * 22); p.x += 0.09 * s * Math.sin(t * 90); p.y += 0.07 * s * Math.cos(t * 77); }
+  } else if (t < 1.9) {
+    const k = (t - T_CUT) / (1.9 - T_CUT);
+    p.copy(C_P0).lerp(C_P1, k); q.copy(C_T0).lerp(C_T1, k);
+    // small kicks on each pop
+    for (const pp of pops) if (t >= pp.tp) { const s = Math.exp(-(t - pp.tp) * 30); p.x += 0.025 * s * Math.sin(t * 95 + pp.tp * 10); p.y += 0.02 * s * Math.cos(t * 81); }
+  } else {
+    const k = easeIO((t - 1.9) / 0.75);
+    p.copy(C_P1).lerp(M_P, k); q.copy(C_T1).lerp(M_T, k);
+    const k2 = clamp((t - 2.65) / 3.35); const e2 = lerp(k2, easeIO(k2), 0.5);
+    if (t > 2.65) { p.copy(M_P).lerp(M_P2, e2); q.copy(M_T).lerp(M_T2, e2); }
+  }
+  p.x += 0.04 * Math.sin(t * 1.3); p.y += 0.03 * Math.sin(t * 1.7 + 1);
+  camera.position.copy(p); camera.up.set(0, 1, 0); camera.lookAt(q);
+  camera.fov = 30; camera.near = 0.1; camera.updateProjectionMatrix();
+}
+
+const fx = document.getElementById('fx').getContext('2d');
+const _pv = new THREE.Vector3();
+function drawCrackFX(t) {
+  fx.clearRect(0, 0, W, H);
+  const u = t - T_CRACK;
+  if (u < 0 || u > 0.16) return;
+  _pv.copy(HC).project(camera);
+  const cx = (_pv.x * 0.5 + 0.5) * W, cy = (-_pv.y * 0.5 + 0.5) * H;
+  const k = u / 0.16, a = 1 - k;
+  fx.save(); fx.translate(cx, cy); fx.lineCap = 'round';
+  fx.strokeStyle = `rgba(255,255,255,${a})`; fx.lineWidth = 12 * (1 - 0.5 * k);
+  for (let i = 0; i < 9; i++) {
+    const ang = (i / 9) * Math.PI * 2 + 0.2;
+    const r0 = 120 + 110 * easeOut(k), r1 = r0 + 60 * (1 - k) + 26;
+    fx.beginPath(); fx.moveTo(Math.cos(ang) * r0, Math.sin(ang) * r0); fx.lineTo(Math.cos(ang) * r1, Math.sin(ang) * r1); fx.stroke();
+  }
+  fx.restore();
+}
+
+const _j = new THREE.Vector3();
+window.seek = async (t) => {
+  t = clamp(t, 0, 6);
+  const P = poseHands(t);
+  camAt(t);
+  UA.uTime.value = t;
+
+  // ---- x-ray on the hands, in place, in the close-up ----
+  const xr = sstep(T_CUT + 0.01, T_CUT + 0.08, t) * (1 - sstep(1.98, 2.3, t));
+  UA.uXr.value = xr;
+  const xon = xr > 0.002;
+  xrayA.forEach((o) => (o.visible = xon));
+  mHand.transparent = xon; mHand.opacity = 1 - xr; mHand.depthWrite = !xon;
+  mNail.transparent = xon; mNail.opacity = 1 - xr;
+  mBoneA.opacity = xr;
+  bloom.strength = 0.15 + 0.12 * xr;
+  gtao.blendIntensity = 0.85 * (1 - sstep(0.0, 0.04, xr));
+
+  // ---- bubbles grow in the stretched joints, pop one after another; rings burst from each knuckle ----
+  fxA.visible = xon;
+  pops.forEach((pp, i) => {
+    jointPos(pp.f, _j);
+    UA.uImp.value[i].copy(_j);
+    const u = t - pp.tp;
+    UA.uRT.value[i] = u >= 0 && t < 2.6 ? u * 1.6 : -1;
+    const nx = pops[i + 1]; UA.uW.value[i] = nx && t > nx.tp ? Math.exp(-(t - nx.tp) * 14) : 1;
+    const g = clamp((t - pp.t0) / (pp.tp - pp.t0));
+    const br = u < 0 ? 0.13 * Math.sqrt(easeOut(g)) * (1 + 0.04 * Math.sin(t * 60 + i)) + 0.008 * sstep(pp.tp - 0.05, pp.tp, t) : 0;
+    pp.b.visible = xon && br > 0.002;
+    pp.b.position.copy(_j).add(v3(0, 0, 0.06)); pp.b.scale.set(br * 1.1, br, br);
+    pp.b.material.uniforms.uGlow.value = sstep(pp.tp - 0.06, pp.tp, t);
+    pp.b.material.uniforms.uA.value = xr;
+    pp.sp.visible = xon && u >= 0 && u < 0.6;
+    if (pp.sp.visible) { const s = 0.35 + 0.7 * easeOut(u / 0.25); pp.sp.scale.set(s, s, 1); pp.sp.position.copy(_j); pp.sp.material.opacity = Math.exp(-u * 4.5) * xr; }
+    for (const m of pp.mic) {
+      const vis = xon && u >= 0 && u < m.life; m.m.visible = vis; if (!vis) continue;
+      const tr = m.sp * (1 - Math.exp(-u * 9)), k = u / m.life;
+      m.m.position.set(_j.x + Math.cos(m.a) * tr, _j.y + Math.sin(m.a) * tr + 0.1 * u, _j.z + 0.03);
+      m.m.scale.setScalar(Math.max(0.0005, m.rad * (1 - k * k)));
+      m.m.material.uniforms.uA.value = xr;
+    }
+  });
+  UA.uAmp.value = 1;
+
+  // ---- face ----
+  const effort = sstep(0.3, 0.7, t) * (1 - sstep(0.85, 0.95, t));
+  const shock = t >= T_CRACK ? Math.exp(-(t - T_CRACK) * 6) : 0;
+  const wide = sstep(T_CUT, T_CUT + 0.08, t) * (1 - sstep(1.85, 2.15, t));
+  const happy = sstep(2.1, 2.5, t);
+  headPivot.rotation.x = 0.03 * Math.sin(t * 2.1) + 0.05 * effort - 0.04 * wide + 0.04 * happy * Math.sin(t * 2.6);
+  headPivot.rotation.z = 0.025 * Math.sin(t * 1.4 + 0.5) + happy * 0.07 * Math.sin(t * 1.9);
+  headPivot.rotation.y = 0.04 * Math.sin(t * 0.9) - happy * 0.07;
+  const open = talk(t) * (happy > 0.5 ? 0.85 : 0.75) + 0.25 * wide;
+  jaw.position.y = -0.13 * open; jaw.rotation.x = 0.04 * open;
+  mouth.scale.set(0.15 - 0.04 * open, 0.02 + 0.105 * open, 0.08);
+  mouth.position.y = -0.59 - 0.065 * open;
+  tongue.visible = open > 0.25; tongue.position.y = -0.62 - 0.1 * open;
+  const showGrin = happy > 0.5;
+  grin.visible = showGrin; mouth.visible = !showGrin; upLip.visible = !showGrin; loLip.visible = !showGrin; tongue.visible = tongue.visible && !showGrin;
+  grin.scale.set(1.05 + 0.1 * happy, 0.7 + 0.6 * open + 0.15 * happy, 1);
+  stache.position.y = 0.02 * happy + 0.015 * wide;
+  const blink = Math.max(1 - Math.abs(t - 4.95) / 0.07, 0);
+  const lidRot = -0.55 + 0.42 * effort - 0.5 * shock - 0.62 * wide - 0.08 * happy;
+  lids.forEach((l) => { l.rotation.x = lerp(lidRot, 1.5, clamp(blink)); });
+  loLids.forEach((l) => { l.rotation.x = -0.1 * effort - 0.3 * happy + 0.25 * wide; });
+  eyes.forEach((e) => e.scale.setScalar(1 + 0.1 * shock + 0.14 * wide));
+  irisDisc.forEach((d) => d.scale.setScalar(1 - 0.2 * shock - 0.1 * wide));
+  irisG.forEach((g, i) => { g.rotation.y = 0.05 * Math.sin(t * 0.8) + (i ? -0.1 : 0.1) * (1 - effort) * (1 - wide); g.rotation.x = 0.08 - 0.06 * effort + 0.16 * wide; });
+  brows.forEach((b, i) => {
+    const sx = i ? 1 : -1;
+    b.position.y = 0.46 - 0.06 * effort + 0.12 * shock + 0.14 * wide + 0.08 * happy + 0.02 * open * happy;
+    b.rotation.z = Math.PI / 2 + sx * (0.14 + 0.18 * effort - 0.3 * shock - 0.34 * wide - 0.2 * happy);
+  });
+  cheeks.forEach((c) => { c.position.y = -0.19 + 0.05 * happy; c.position.z = 0.6 + 0.045 * happy; c.scale.set(0.19 + 0.015 * happy, 0.16 + 0.015 * happy, 0.19 + 0.012 * happy); });
+
+  const c = caption(t); if (capEl.textContent !== c) capEl.textContent = c;
+  composer.render();
+  drawCrackFX(t);
+};
+
+await document.fonts.ready;
+await window.seek(0);
+window.__ready = true;
+</script>
+</body></html>
