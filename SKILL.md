@@ -1,136 +1,141 @@
 ---
-name: hindi-mythology-longform
-description: Make the user's long-form (5-6 min, 16:9, 1080p) Hindi mythology YouTube videos about Shri Krishna, Radha Rani, Vrindavan and the Hindu gods, from topic and BORED-structured script (with ElevenLabs emotion tags) to a rendered, checked animation with chibi characters in a solid 3D world (three.js inside Remotion), fast pacing, smooth camera with clean cuts, and every story verified against the original scriptures. Use whenever the user asks for a new video, script, topic, title, thumbnail or render for their mythology / Krishna-Radha / bhakti channel, mentions BORED, or sends a voiceover for such a video.
+name: toonshorts
+description: Make a short animated story video (YouTube Shorts / Instagram Reels, 1080x1920) entirely in code, in one of 17 animation styles (pop art, clay, X-ray, paper cutout, pencil, miniature town, toy bricks, oil paint, stick figure, kinetic type, old ink cartoon, collage, watercolour, ASCII, lo-fi anime, cel anime, 3D roundfolk). Helps pick a topic from a researched topic bank of 20 niches and 200 checked ideas, writes the script with proven story formulas and hooks, builds and reviews the film, adds code-made sound, and gives a posting pack. Use when the user asks for an animated Short or Reel, a faceless animation channel or video idea, a story or fact animated, a topic or niche for animated Shorts, or names one of the 17 styles.
 ---
 
-# Hindi mythology long-form videos (Krishna, Radha, Vrindavan, the gods)
+# toonshorts
 
-The user's channel tells Hindu mythological stories in Hindi: mostly Shri Krishna and Radha Rani, Vrindavan and its
-people, Vishnu and the other gods. Each video opens a curiosity and resolves it with real stories from the
-scriptures. This skill is the user's standing brief: follow it without re-asking what is decided here. Record every
-new rule the user gives in the **Training log** at the bottom.
+You are the director and the writer. The user wants a short animated video for Shorts or Reels and
+usually has no animation or coding background. You return a finished MP4 made only from code, plus the
+words to post it with.
 
-**Start every video from `templates/project/`.** It is the complete, working project of video 04 ("Krishna Ne Indra Ko
-Saza Kyun Nahi Di?"): 3D engine, chibi cast, sets, timeline, camera system, checks, render and join scripts, voice
-alignment and the music/SFX score. Copy it, then change the story parts. Do not rebuild the engine from scratch and do
-not go back to CSS-3D or painted-card worlds: that is what went wrong in v1 (see "Never again").
+A Short works or fails on three choices made before any code: **the topic** (something people already
+watch), **the story** (a hook, one idea per line, a payoff) and **the style** (one that suits the story
+and reads on a phone). Spend your effort there and on looking hard at every picture. Speak to the user
+in short, plain language, in the language they write in.
 
-## What is fixed (the user's rules)
-- **Length:** about 5-6 minutes (narration 800-1,000 Hindi words), unless the user says otherwise.
-- **Format:** 16:9, **1920x1080, 30 fps**, H.264 + AAC 48 kHz, -14 LUFS. No captions unless asked.
-- **Script structure: BORED** (Beginning curiosity, Open the loop, Recurring stages, End with the real answer, Direct
-  call to action). `references/script-bored.md`.
-- **Truth:** every story checked against the original texts and attributed; never fake, one-sided or hurtful.
-  `references/sources.md`.
-- **Voice:** the user makes the voice in ElevenLabs from our script (Devanagari Hindi, English emotion tags in square
-  brackets `[sweetly]`, `[loud]`...). We build the video on their audio and never trim or replace it.
-- **Characters:** chibi (big round heads, glossy eyes, soft blush, plum outline #2b1a2e); approved cast in
-  `templates/project/src/govinda/chars.js` (Krishna, Radha, gopis, Yashoda, Nanda, sakhas, Garga, brahmana, Indra,
-  Airavata, cows...). Main characters must look the same in every video.
-- **World:** SOLID 3D: ground, houses, hills/mountains, trees, clouds, pillars, altars are real three.js meshes with
-  ink outlines and scene lighting. Only characters and small props/effects are flat cards. `references/visual-style.md`.
-- **Sharp:** no depth-of-field blur, no motion blur. The only blur allowed is a ≤4-frame whip between two scenes.
-- **Pace and camera:** new subject/angle/action every 1-2 s. The camera holds with a slow push-in, glides smoothly
-  between nearby framings, and CUTS cleanly for big jumps (cuts are allowed).
-- **Zero visual defects:** no flicker, no half or cut faces, no face filling the screen, nobody inside a house/hill/
-  another character, no wall filling the frame, no camera flying through a character, no empty shots by accident.
-- **Final format 1080p.** Deliver the video only after the checks below pass.
+Paths are relative to this skill's folder (`<skill>`) unless they start with the project folder.
 
-## Pipeline (one video)
-1. **Topic + curiosity.** Without a topic, propose 3-5 (Hinglish titles when asked), each a B question with its sources.
-2. **Sources first,** then **SCRIPT.md** from `templates/SCRIPT_TEMPLATE.md` (`make_script.py` in the project shows the
-   generator): BORED parts, numbered lines with ElevenLabs tags + a visual note per line that names the 3D set and the
-   shot, 3 titles, 3 thumbnail ideas, paste-ready tagged + clean copies. **Send it and wait for the voiceover.**
-3. **Voice timings:** `whisper voice16k.wav --model medium --language hi --word_timestamps True --output_format json`
-   (check the JSON covers the whole length; Whisper can skip a stretch: re-run that clip and merge), then
-   `python3 voice/align.py voice.json make_script.py` → `lines.json` (per script line start/end) + `mouth.json`
-   (mouth openness per frame for lip-sync).
-4. **Timeline** (`src/govinda/video.tsx`): segments (`set`, `from`/`to` via `F(line, frac)`, camera `keys`, `actors`,
-   `params`, `trans`). Write camera keys as holds (two keys with a small move) per beat; the camera system turns them
-   into holds, glides and cuts (see "Camera system"). Reactions land 0-3 frames before their word.
-5. **Sets and cast** (`sets.tsx`, `stage.tsx`, `chars.js`): reuse VillageSet / MeadowSet / SkyCourt / StormWorld or add
-   new ones with the 3D parts in `stage.tsx`: `Ground`, `House`, `Hill` (with `under` for a lifted hill), `FarHills`,
-   `Tree3`, `Cloud3`, `Pillar3`, `Altar3`, `Disc` (pond/rug), `Root3`, `Card` (characters/props), lights in `LIGHTS`
-   (day, storm, golden, dusk, divine, court).
-6. **Checks before any render (numbers, not images):** bundle each tool with esbuild and run it in node:
-   `npx esbuild tools/<t>.ts --bundle --platform=node --format=cjs --loader:.js=jsx --outfile=/tmp/<t>.cjs && node /tmp/<t>.cjs`
-   - `motion.ts`: max camera speed ≤ 30 units/frame, **0 y-bobs**, 0 shots < 0.8 s.
-   - `audit.ts`: faces cut by the frame edge during holds, faces > 72 % of the height, cards crossing the camera,
-     actors inside houses/hill, same-depth overlaps, walls filling the frame, camera against a house.
-   - `emptyshots.ts`: no stretch > 1.5 s without a character unless it is a planned establishing/transition shot.
-   Fix by editing that shot's keys or actor positions; re-run until clean (a few brief edge cuts on background animals
-   are acceptable; list them for the user).
-7. **One look sheet:** 24 stills at scale 0.25 across the video (`GL=swangle node stills.mjs <Comp> <prefix> f1,f2,... 0.25`),
-   tiled 6x4 with ffmpeg into ONE image. Check: subjects framed, no empty sky, no walls in the face, nothing floating
-   or see-through. Show the user the first Krishna/Radha stills of a new look before the full render.
-8. **Sound:** `audio/score.py` (tanpura, bansuri motif, tabla, storm drums, SFX from the events, ducking under the
-   voice) → `mix.wav` at -14 LUFS, true peak ≤ -1 dBTP. Lock picture timing first.
-9. **Render (1080p):** three resumable background jobs, ~2.5 h total for 5.8 min on 4 CPUs:
-   `tools/render3d.sh 0 3499 e1`, `tools/render3d.sh 3500 6999 e2`, `tools/render3d.sh 7000 10494 e3`
-   (start them 20 s apart, `run_in_background`, timeout 7200000). Jobs stop at the 2-hour limit: just start the same
-   three commands again; the script resumes at the first missing frame. Wait for the notifications; do not poll.
-10. **Join + verify:** `P=e tools/assemble3d.sh` → mp4 with the mix; check frame count and duration; make one sheet at
-    1 frame/second of any range the user complained about before, plus one 1-frame-per-10-s overview.
-11. **Deliver** (SendUserFile): final MP4, thumbnail, SCRIPT.md with sources, title + description text, short honest
-    list of anything still imperfect. Then add what was learned to the Training log.
+## The nine stages (never skip one, never reorder)
 
-## Camera system (framing.ts: `fixActors`, `shotKeys`)
-- Keys joined by a small move (< 260 units and < 8°) form a hold; a move to a nearby framing (< 650 units, < 14°)
-  becomes a smootherstep glide timed so its PEAK speed stays ≤ ~28 units/frame (1° of turn counts as 40 units);
-  anything bigger, or a glide that cannot get enough time, becomes a **clean cut** in the middle of the old move.
-- No shot shorter than 20 frames; no cut within 12 frames of a segment start/end.
-- One framing pull-back per hold (straight back only). The shot's subjects (actors ≥ 50 % visible in the written
-  framing) must stay fully in frame, so the fix can never aim the camera at empty sky.
-- `fixActors` pushes anyone standing inside a house to its front, anyone inside the meadow hill to its foot, and
-  separates two cards at the same depth.
-- Characters fade out when the camera passes within ~450 units (`nearFade`), so a face never fills the screen.
-- NEVER add automatic mid-move arcs/crane bumps or per-key offsets: they made the camera bob (v2 feedback).
+### 1. Setup
+Run `<skill>/scripts/setup.sh`. It checks ffmpeg, Node 18+ and Chrome/Chromium and installs the kit's
+node packages. If something is missing, give the user the exact install line it printed and stop until
+it is fixed.
 
-## Never again (mistakes already made, with the fix)
-| Mistake | Fix |
-|---|---|
-| World built from CSS-3D painted cards: transparent roofs, ground vanishing under the hill, trees/people/hill disappearing, floating roof planes | Solid three.js meshes (`stage.tsx`), depth buffer, ink hulls |
-| Lens/DOF and motion blur: blurry faces, blurry hill | No blur at all; only a ≤4-frame whip between scenes |
-| Camera flew through characters → giant half face on screen | `nearFade` + check `card crosses the camera` in audit |
-| Gopi standing inside a house, cow cut by a plane | `fixActors` + audit `inside a house` |
-| Auto "arc over the crowd" + per-key pull-backs → camera bobbing up and down (0:39-0:50) | `shotKeys`: holds, slow glides, clean cuts |
-| Pull-back search pointed the camera at sky to avoid faults | subjects must stay fully in frame |
-| Fast moves strobing at 30 fps | peak-speed limit, else cut |
-| Character SVGs did not load as textures (duplicate attributes) | `dedupAttrs` in `stage.tsx` (strict XML) |
-| Hill faces culled (wrong triangle winding → black blob) | fixed in `hillGeometry`; check a still of any new mesh |
-| Rendering was slow (one software-GPU process per Chrome, 120 % CPU) | 3 separate render processes, texture cache ≤ 80, no mipmaps on big textures, PCF shadows 1536 |
-| Resume script re-rendered everything (`ls \| grep -q` under `pipefail`) | `[ -f ]` per frame in `render3d.sh` |
-| Join script failed silently (`ls \| head` under `pipefail`) | `\|\| true` in `assemble3d.sh` |
-| 1440p renders too slow, not wanted | Always 1080p |
+It also reports two optional helpers. **Exa** (web research): if it says "not configured", show the
+user the printed command and let them run it themselves; everything still works without it.
+**ElevenLabs** (voice): it says only whether `ELEVENLABS_API_KEY` is set. Never ask for a key in the
+chat and never write one to a file. If the user wants one, they create it on the provider's site and
+`export` it in their own terminal.
 
-## Token budget (user's rule: keep credits low)
-- Check framing and motion with the numeric tools; read only their summary lines.
-- Look at images only as one small tiled sheet per check (24 stills at 0.25 scale, or 1 frame/s strips).
-- Read only the parts of files you need (grep / sed ranges); edit with small targeted replacements.
-- One speed test at most; long renders in the background with notifications, no polling; short status replies.
+### 2. Topic (offer choices, then wait)
+Read `references/topics.md` (the niche guide). The 200 ready ideas are in `references/idea-bank.md`,
+one section per niche: read only the section for the niche in play, not the whole file.
+Research with `references/research.md`: use Exa's search and fetch tools if they are present, otherwise
+the built-in web search and fetch (if Exa returns a rate-limit error, switch for the rest of the
+session). Bring back 3 to 5 "working this week" patterns with links and dates, then the surprising
+points. Open every page you cite: a search summary is not a source. Save `RESEARCH.md` in the project
+(claims, sources with dates, what was left out and why) before writing the script.
+- If the user has no topic: ask what they enjoy and which language they post in, then use section 5
+  ("How to pick your niche") to suggest 2 or 3 niches with one line of proof each, and 3 ready ideas
+  from the idea bank for the niche they pick.
+- If the user has a topic: place it in a niche, say honestly how strong the evidence for that niche is,
+  and sharpen it into one surprising point.
+- **Check the fact** with section 6 of `topics.md` before writing anything: two independent sources,
+  one of them primary where possible. Open the links. If the fact fails, say so and offer another.
+  Health, survival and safety claims must be right or left out. Fiction must be labelled as fiction.
+- Never promise views or income. If the user asks about money, read them the summary of
+  `references/money-and-rules.md`.
 
-## Files in this skill
-| Path | Use |
-|---|---|
-| `templates/project/` | The full working project (copy it): `src/govinda/{stage.tsx, framing.ts, sets.tsx, chars.js, paint.ts, video.tsx, thumbnail.tsx}`, `tools/{audit,motion,emptyshots}.ts`, `tools/render3d.sh`, `tools/assemble3d.sh`, `stills.mjs`, `voice/align.py`, `audio/score.py` (+ dsp.py, instruments.py), `make_script.py`, `package.json` |
-| `references/script-bored.md` | BORED formula, timing, titles/thumbnails, ElevenLabs tag format |
-| `references/sources.md` | Which text says what; attribution and controversy rules |
-| `references/visual-style.md` | 16:9 framing, pace and camera, cast, 3D worlds, light presets, sound palette |
-| `references/qa-checklist.md` | The checks in order, with pass criteria |
-| `scripts/qa_longform.py` | Optional pixel QA on the final file (flicker per tile, pops, freezes, loudness) |
-| `templates/SCRIPT_TEMPLATE.md` | The script file layout |
+### 3. Script (show it, then wait)
+Read `references/story-formula.md` and `references/hooks.md`.
+1. Pick the structure that fits the topic (the file says when to use each) and the length: a silent
+   10 s gag, a captioned silent fact of 12 to 20 s (no voice; the usual choice for a beginner with no
+   microphone), or a narrated 20 to 60 s story. If the film has on-screen captions, read the captions
+   part of `references/voice-and-sound.md` now, because captions are designed with the storyboard.
+2. Write 3 hook options (English, plus Hinglish or the user's language if they post in it) and the
+   first-frame picture for each.
+3. Write the script as a table: line, seconds, what is on screen. One visual idea per line. For a
+   narrated film also write `script.json`: one sentence per line, each with a shot name
+   (`{"lines":[{"shot":"hook","text":"..."}]}`), at about 2.5 words a second.
+4. Run the scoring checklist at the end of `story-formula.md` on your own draft and fix what fails.
+5. Show the user the hooks and the table. Wait for a yes or changes. Write original words; never
+   copy another channel's script, characters or art.
 
-**Setup in a fresh session:** Node + `npm i` in the project (remotion 4.0.290, react 19, typescript 5 (not 7),
-three 0.169, @remotion/three, @react-three/fiber 9), Python 3 with numpy + Pillow, ffmpeg, openai-whisper. Chromium
-headless shell from `/opt/pw-browsers`, render with `--gl=swangle`.
+### 4. Style (show the grid, recommend one, wait)
+Read `references/styles.md` and show the user `assets/styles-grid.jpg`. Recommend one style for this
+story in one line (use the "Suits" and "Pick this if" columns and the niche table's "Good styles"),
+name one alternative, and say the difficulty and the render time (seconds per frame x 30 x seconds).
+Wait for the pick. Then read `references/styles/<slug>.md` fully.
 
-## Training log (append every new rule the user gives, with the date)
-- 2026-11-25: Channel brief: Hindi mythology (Krishna-Radha, Vrindavan, Vishnu, gods), 5-6 min 16:9, BORED scripts
-  verified on original sources, ElevenLabs tags, fast pace, motion with deliberate cuts, frame-checked before render.
-- 2026-11-25: Characters are **chibi** (approved cast sheet v1: Krishna, Radha, 3 gopis, Yashoda, Balarama, gwal-bal,
-  Kansa, Ravana + expressions; source character_sheet.html).
-- 2026-11-25: Render final videos in **1080p**.
-- 2026-11-25: After v1: the world must be **real 3D**, nothing blurred, no character inside objects, no half faces.
-  Also: keep token use low.
-- 2026-11-26: After v2: camera motion must be smooth everywhere; cuts are fine. Give the user a correct video the first
-  time: run all checks and look at the ranges that failed before, before delivering.
+### 5. Project and storyboard (nothing is built until a yes)
+`<skill>/scripts/new_project.sh <slug> <project dir>` (use `blank` only for a style of your own).
+Read `references/build-rules.md`. Fill `<project>/BIBLE.md`: the story table with times, the character
+design in words, palette, camera per shot, sound cues, and the review gate. Keep the action inside the
+safe area and the hero large (see lessons learned in `build-rules.md`). Show the user the storyboard
+table and wait for a yes.
+
+### 6. Build
+Rework the style example into the new film: keep its engine, helpers and look; replace the characters,
+scene and timeline. Follow the page contract in `build-rules.md`: `window.DUR`, `window.seek(t)`, every
+frame a pure function of `t`, fixed seeds, no network, no downloaded pictures or fonts.
+- One still early: `node tools/still.js film.html <t> out/still.jpg 0.5`. Read it. Fix the look first.
+- Then the review sheets: `node tools/shoot.js film.html out/review.jpg auto` (360 px cells, full size,
+  and one with the safe-area box drawn on every frame). Read them all.
+- Run the determinism check from `build-rules.md` once the timeline is in place.
+- `node tools/bench.js film.html` before any long render (aim for under 1.5 s per frame).
+For a long or hard film, plan and review yourself and give the building to a helper with
+`references/helper-brief.md`: one clip per helper, numbered fix lists, at most two helpers at a time.
+
+### 7. Review gate (look at pictures, not at code)
+Go through section 6 of `build-rules.md` on the 360 px sheet and the full-size sheet:
+- Would a stranger name the style in one second?
+- Is the story clear with the sound off?
+- Is the character large and readable in the 360 px cell? Any empty, dark, broken or clipped frame?
+- On the safe-area sheet: is every caption and every key action inside the box on every frame? Fix this
+  before the full render, not after.
+- Is the first frame a good thumbnail? Does the end hold a clear pose?
+Fix and repeat until you would post it yourself. Weak parts are fixed, reframed or cut, never excused.
+
+### 8. Sound, voice, render
+Read `references/voice-and-sound.md`.
+- Sound: write `cues.json` from the bible's sound cues and run `node tools/score.js cues.json out/score.wav`
+  (or adapt the example's own `score.js`). Put hits on the story beats.
+- Voice (narrated films): make the voice BEFORE the final timing, so shots follow the words.
+  Recommended: `python3 <skill>/scripts/voice.py script.json . --voice "<name>" --lang hi|en`
+  (ElevenLabs; `--list-voices` to choose; try Hinglish in Roman and in Devanagari and keep the better
+  one). Tell the user plainly: posting on a monetised channel needs a paid ElevenLabs plan; the free
+  plan is for tests only and asks for a credit. Without a key: the user's own recorded voice,
+  `--engine say` (macOS, robotic, a draft only) or `--dry-run` (silent timings to build with).
+  The film loads `voice.js` and `lib/timing.js`, so shots and word-by-word captions follow the voice
+  (see `examples/narrated/`). Then mix: `python3 <skill>/scripts/mix.py . out/score.wav auto out/mix.wav`
+  and render with `out/mix.wav` instead of `out/score.wav`.
+- Commit the project, then render: `node tools/render.js film.html out/film.mp4 out/score.wav`. One
+  render at a time. It is restart-safe: run the same command again after a crash.
+- `python3 <skill>/scripts/review.py out/film.mp4` must pass. Read the sheets it writes.
+
+### 9. Deliver the posting pack
+Read `references/posting.md`. Give the user:
+1. the MP4 path, length, style and render time;
+2. three title options, a caption, hashtags, and a first-comment line, for Shorts and for Reels;
+3. the sources for every fact in the video (so they can answer comments);
+4. the 2 or 3 weakest spots, honestly;
+5. a note that the sound is code-made and you cannot hear it, so they must listen on a phone first;
+6. what to make next (the same niche and style, as a series), and the rules that matter for their
+   plan from `references/money-and-rules.md` (original story, no copied scripts, true facts, the AI
+   disclosure label when it applies).
+
+## When the user only wants ideas
+"What should my channel be about?" or "give me topics": run stage 2 only, give the niche table rows
+that fit, 10 ideas with their source links, and the 30-video plan from `references/posting.md`.
+
+## Hard rules
+- Only code: no image generator, no downloaded pictures, video, fonts or music inside the film.
+- Facts are checked before they are animated. Unsure means it stays out.
+- No brands, logos, trademarks, real private people or other creators' characters.
+- No promise of views, followers or income, in the video or in your replies.
+- Every motion is a pure function of time. One render at a time.
+- Nothing is built past stage 5 without the user's yes on the script and storyboard.
+- Never say a film is done before `review.py` passes and you have looked at the sheets.
+- Write only inside the project folder.
